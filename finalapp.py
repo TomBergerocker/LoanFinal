@@ -12,6 +12,9 @@ def load_model():
 
 model = load_model()
 
+# Automatically pull the exact feature list & order saved in my_model.pkl
+FEATURE_COLUMNS = list(model.feature_names_in_)
+
 st.title("💳 Personal Loan Approval & Optimal Lender Router")
 st.write("Enter applicant details below to predict loan approval likelihood and identify the highest-payout lending partner.")
 
@@ -20,22 +23,11 @@ col1, col2 = st.columns(2)
 
 with col1:
     fico = st.number_input("FICO Score", min_value=300, max_value=850, value=680, step=5)
-    income = st.number_input("Monthly Gross Income ($)", min_value=0, max_value=25000, value=5500, step=100)
+    income = st.number_input("Monthly Gross Income ($)", min_value=1, max_value=25000, value=5500, step=100)
     housing = st.number_input("Monthly Housing Payment ($)", min_value=0, max_value=10000, value=1500, step=50)
-    loan_amt = st.number_input("Requested Loan Amount ($)", min_value=1000, max_value=150000, value=35000, step=1000)
 
 with col2:
-    reason = st.selectbox(
-        "Loan Reason",
-        [
-            "cover_an_unexpected_cost",
-            "credit_card_refinancing",
-            "debt_conslidation",
-            "home_improvement",
-            "major_purchase",
-            "other",
-        ],
-    )
+    loan_amt = st.number_input("Requested Loan Amount ($)", min_value=1000, max_value=150000, value=35000, step=1000)
     emp_status = st.selectbox("Employment Status", ["full_time", "part_time", "unemployed"])
     emp_sector = st.selectbox(
         "Employment Sector",
@@ -56,56 +48,38 @@ with col2:
     )
     bankrupt = st.selectbox("Ever Bankrupt or Foreclosed?", ["No (0)", "Yes (1)"])
 
-# Exact feature list from X_train.columns (with drop_first=True)
-FEATURE_COLUMNS = [
-    "Requested_Loan_Amount",
-    "FICO_score",
-    "Monthly_Gross_Income",
-    "Monthly_Housing_Payment",
-    "Ever_Bankrupt_or_Foreclose",
-    "Reason_credit_card_refinancing",
-    "Reason_debt_conslidation",
-    "Reason_home_improvement",
-    "Reason_major_purchase",
-    "Reason_other",
-    "Employment_Status_part_time",
-    "Employment_Status_unemployed",
-    "Employment_Sector_communication_services",
-    "Employment_Sector_consumer_discretionary",
-    "Employment_Sector_consumer_staples",
-    "Employment_Sector_energy",
-    "Employment_Sector_financials",
-    "Employment_Sector_health_care",
-    "Employment_Sector_industrials",
-    "Employment_Sector_information_technology",
-    "Employment_Sector_materials",
-    "Employment_Sector_real_estate",
-    "Employment_Sector_utilities",
-    "Lender_B",
-    "Lender_C",
-]
+# Show live engineered feature to the user
+loan_to_income = loan_amt / income
+st.caption(f"Calculated Loan-to-Income Ratio: **{loan_to_income:.2f}x** monthly income")
 
 def build_feature_row(lender_choice: str) -> pd.DataFrame:
+    # Initialize all model columns to 0
     row = {col: 0 for col in FEATURE_COLUMNS}
-    row["Requested_Loan_Amount"] = loan_amt
-    row["FICO_score"] = fico
-    row["Monthly_Gross_Income"] = income
-    row["Monthly_Housing_Payment"] = housing
-    row["Ever_Bankrupt_or_Foreclose"] = 1 if bankrupt == "Yes (1)" else 0
 
-    if f"Reason_{reason}" in row:
-        row[f"Reason_{reason}"] = 1
-    if f"Employment_Status_{emp_status}" in row:
-        row[f"Employment_Status_{emp_status}"] = 1
-    if f"Employment_Sector_{emp_sector}" in row:
-        row[f"Employment_Sector_{emp_sector}"] = 1
+    # Populate numeric & engineered features
+    numeric_map = {
+        "Requested_Loan_Amount": loan_amt,
+        "FICO_score": fico,
+        "Monthly_Gross_Income": income,
+        "Monthly_Housing_Payment": housing,
+        "Ever_Bankrupt_or_Foreclose": 1 if bankrupt == "Yes (1)" else 0,
+        "Loan_to_Income_Ratio": loan_amt / income,
+    }
+    for k, v in numeric_map.items():
+        if k in row:
+            row[k] = v
 
-    # Lender A is the baseline (both Lender_B and Lender_C = 0)
-    if lender_choice == "B":
-        row["Lender_B"] = 1
-    elif lender_choice == "C":
-        row["Lender_C"] = 1
+    # Populate categorical one-hot dummies (drop_first=True baseline stays 0)
+    dummy_candidates = [
+        f"Employment_Status_{emp_status}",
+        f"Employment_Sector_{emp_sector}",
+        f"Lender_{lender_choice}",
+    ]
+    for col_name in dummy_candidates:
+        if col_name in row:
+            row[col_name] = 1
 
+    # Return DataFrame in exact column order expected by model
     return pd.DataFrame([row])[FEATURE_COLUMNS]
 
 # --- Prediction & Lender Routing ---
